@@ -56,12 +56,15 @@ fn nightly_sweep_job(
                     .submit(&tenant, true, Some("nightly-sweep".to_string()))
                     .await
                     .unwrap_or_default();
-                store
+                if let Err(e) = store
                     .update(&id, |r| {
                         r.state = "succeeded".to_string();
                         r.finished_at = Some("recorded-by-sweep".to_string());
                     })
-                    .await;
+                    .await
+                {
+                    tracing::error!(job = %id, error = %e, "sweep: failed to persist job record");
+                }
             }
 
             if failures.is_empty() {

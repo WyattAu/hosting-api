@@ -111,8 +111,14 @@ async fn main() {
         }
     };
 
-    // Mark jobs orphaned by a previous process as failed.
-    state.jobs.reap_orphans().await;
+    // Mark jobs orphaned by a previous process as failed. A persist
+    // failure here is fatal: the UI would serve phantom `running` jobs
+    // from the stale files on disk.
+    if let Err(e) = state.jobs.reap_orphans().await {
+        tracing::error!(error = %e, "failed to persist reaped orphan jobs");
+        let _ = telemetry.shutdown();
+        std::process::exit(1);
+    }
 
     // Recurring work on the estate's worker-kit (cron sweep, breaker,
     // graceful drain). The supervisor parks until the shutdown guard is

@@ -161,17 +161,16 @@ impl JobStore {
         self.dir.join(format!("{id}.json"))
     }
 
-    async fn persist(&self, record: &JobRecord) {
-        let path = self.path_for(&record.id);
-        let tmp = self.dir.join(format!(".{}.tmp", record.id));
-        let write = async {
-            let json = serde_json::to_string_pretty(record).ok()?;
-            std::fs::write(&tmp, json).ok()?;
-            std::fs::rename(&tmp, &path).ok()
-        };
-        if write.await.is_none() {
-            tracing::warn!(job = %record.id, "failed to persist job record");
-        }
+    fn persist(&self, record: &JobRecord) -> Result<(), crate::error::ApiError> {
+        let json = serde_json::to_string_pretty(record).map_err(|e| {
+            crate::error::ApiError::Config(format!("job {} serialize: {e}", record.id))
+        })?;
+        // Atomic replacement (atomic-write-kit: sibling temp + fsync +
+        // rename), so a crash mid-save can never truncate a job record.
+        // The sweep Part 8 defect — every failure swallowed behind .ok()
+        // and a warn! — is why the error now propagates to callers.
+        atomic_write::write_atomic(&self.path_for(&record.id), json.as_bytes())
+            .map_err(|e| crate::error::ApiError::Config(format!("job {} persist: {e}", record.id)))
     }
 
     /// Register a new pending job and return its id.
@@ -191,21 +190,26 @@ impl JobStore {
             let mut jobs = self.jobs.lock().await;
             jobs.insert(id.clone(), record.clone());
         }
-        self.persist(&record).await;
+        self.persist(&record)?;
         Ok(id)
     }
 
-    /// Update a record through `f` and persist the result. No-op when the
-    /// id is unknown.
-    pub async fn update<F>(&self, id: &str, f: F)
+    /// Update a record through `f` and persist the result. No-op when
+    /// the id is unknown.
+    ///
+    /// # Errors
+    /// [`crate::error::ApiError::Config`] when persisting the updated
+    /// record fails (the in-memory map is still updated; disk lags).
+    pub async fn update<F>(&self, id: &str, f: F) -> Result<(), crate::error::ApiError>
     where
         F: FnOnce(&mut JobRecord),
     {
         let mut jobs = self.jobs.lock().await;
         if let Some(record) = jobs.get_mut(id) {
             f(record);
-            self.persist(record).await;
+            self.persist(record)?;
         }
+        Ok(())
     }
 
     /// Newest-first snapshot, capped.
@@ -228,7 +232,11 @@ impl JobStore {
 
     /// Jobs that were in-flight when the process died: restart marks them
     /// failed so the UI never shows a phantom `running`.
-    pub async fn reap_orphans(&self) {
+    ///
+    /// # Errors
+    /// [`crate::error::ApiError::Config`] when persisting a reaped
+    /// record fails; startup decides whether that is fatal.
+    pub async fn reap_orphans(&self) -> Result<(), crate::error::ApiError> {
         let mut jobs = self.jobs.lock().await;
         let ids: Vec<String> = jobs
             .iter()
@@ -240,10 +248,11 @@ impl JobStore {
                 record.state = "failed".to_string();
                 record.error = Some("interrupted by process restart".to_string());
                 record.finished_at = Some(now_rfc3339());
-                self.persist(record).await;
+                self.persist(record)?;
                 tracing::warn!(job = %id, "reaped orphaned job from previous run");
             }
         }
+        Ok(())
     }
 }
 
@@ -294,12 +303,17 @@ pub async fn spawn_backup_job(
 
     tokio::spawn(async move {
         let id = job_id;
-        job_store
+        if let Err(e) = job_store
             .update(&id, |r| {
                 r.state = "running".to_string();
                 r.started_at = Some(now_rfc3339());
             })
-            .await;
+            .await
+        {
+            // No caller to receive it (detached task), but the failure
+            // must not be silent: the UI would show a phantom `pending`.
+            tracing::error!(job = %id, error = %e, "failed to persist running transition");
+        }
         match backup::run_backup(&gate, &script, &tenant, offsite).await {
             Ok(outcome) => {
                 if outcome.success {
@@ -310,7 +324,7 @@ pub async fn spawn_backup_job(
                         ));
                     }
                 }
-                job_store
+                if let Err(e) = job_store
                     .update(&id, |r| {
                         r.state = if outcome.success {
                             "succeeded"
@@ -327,17 +341,23 @@ pub async fn spawn_backup_job(
                         r.duration_secs = Some(outcome.duration_secs);
                         r.finished_at = Some(now_rfc3339());
                     })
-                    .await;
+                    .await
+                {
+                    tracing::error!(job = %id, error = %e, "failed to persist terminal transition");
+                }
             }
             Err(e) => {
-                job_store
+                if let Err(persist_err) = job_store
                     .update(&id, |r| {
                         let timed_out = e.to_string().contains("timeout");
                         r.state = if timed_out { "timed_out" } else { "failed" }.to_string();
                         r.error = Some(e.to_string());
                         r.finished_at = Some(now_rfc3339());
                     })
-                    .await;
+                    .await
+                {
+                    tracing::error!(job = %id, error = %persist_err, "failed to persist failure transition");
+                }
             }
         }
     });
@@ -393,7 +413,7 @@ mod tests {
         .expect("write");
 
         let store = JobStore::open(dir.path()).expect("open");
-        store.reap_orphans().await;
+        store.reap_orphans().await.expect("reap persists");
         let record = store.get("deadjob").await.expect("record");
         assert_eq!(record.state, "failed");
         assert!(record
@@ -404,7 +424,11 @@ mod tests {
 
     #[tokio::test]
     async fn list_filters_by_tenant_and_caps() {
-        let store = JobStore::open(tempfile::tempdir().expect("tmp").path()).expect("open");
+        // Hold the dir: submits persist for real now (see the sweep
+        // Part 8 error-propagation fix), and a dropped tempdir would
+        // fail every submit.
+        let dir = tempfile::tempdir().expect("tmp");
+        let store = JobStore::open(dir.path()).expect("open");
         for t in ["acme", "acme", "globex"] {
             store.submit(t, false, None).await.expect("submit");
         }

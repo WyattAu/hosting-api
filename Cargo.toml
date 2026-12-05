@@ -28,6 +28,7 @@ multiple_crate_versions = "allow"
 
 [workspace.dependencies]
 # Dogfood: the estate's own crates, published on crates.io.
+atomic-write-kit = "0.1"  # crash-safe file persistence (lib target atomic_write)
 telemetry-init = "0.1"
 metrics-kit = "0.2"  # telemetry-init 0.1.2 (republish wave) aligns on 0.2
 worker-kit = { version = "0.3", features = ["cron"] }

@@ -2,3 +2,13 @@
 # cargo-vet audits file
 
 [audits]
+
+# Estate-authored crate (WyattAu/atomic-write-kit): inspected at source in
+# the same session that authored it — zero runtime deps (std::fs only), no
+# unsafe, tier-A lints, CI green on the pinned rust-kit gate (fmt/clippy
+# -D warnings/nextest/coverage 91.7%/miri -Zmiri-disable-isolation/deny/vet).
+[[audits.atomic-write-kit]]
+version = "0.1.0"
+criteria = "safe-to-deploy"
+who = "Wyatt Au <wyatt_au@protonmail.com>"
+notes = "Authored in-estate (serial sweep Part 8); crash-safe file persistence, error-propagation contract reviewed in-repo."

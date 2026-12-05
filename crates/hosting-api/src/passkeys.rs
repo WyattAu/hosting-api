@@ -136,13 +136,19 @@ impl PasskeyStore {
         })
     }
 
-    fn persist(&self, creds: &HashMap<String, Vec<WebauthnCredential>>) {
-        if let Ok(json) = serde_json::to_string_pretty(creds) {
-            let tmp = self.path.with_extension("tmp");
-            if std::fs::write(&tmp, json).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.path);
-            }
-        }
+    fn persist(&self, creds: &HashMap<String, Vec<WebauthnCredential>>) -> Result<(), ApiError> {
+        let json = serde_json::to_string_pretty(creds)
+            .map_err(|e| ApiError::Config(format!("passkey store serialize: {e}")))?;
+        // Atomic replacement (atomic-write-kit: sibling temp + fsync +
+        // rename), so a crash mid-save can never truncate the credential
+        // store. The sweep Part 8 defect — every failure swallowed behind
+        // if-let-Ok — is why the error now propagates to callers.
+        atomic_write::write_atomic(&self.path, json.as_bytes()).map_err(|e| {
+            ApiError::Config(format!(
+                "passkey store persist {}: {e}",
+                self.path.display()
+            ))
+        })
     }
 
     /// True when no credentials are enrolled at all (bootstrap state).
@@ -161,14 +167,24 @@ impl PasskeyStore {
     }
 
     /// Persist a newly registered credential.
-    pub async fn add(&self, username: &str, cred: WebauthnCredential) {
+    ///
+    /// # Errors
+    /// [`ApiError::Config`] when the credential store cannot be persisted.
+    pub async fn add(&self, username: &str, cred: WebauthnCredential) -> Result<(), ApiError> {
         let mut creds = self.creds.lock().await;
         creds.entry(username.to_string()).or_default().push(cred);
-        self.persist(&creds);
+        self.persist(&creds)
     }
 
     /// Look up a credential by ID, updating `last_used_at` on a hit.
-    pub async fn find_and_touch(&self, credential_id: &str) -> Option<WebauthnCredential> {
+    ///
+    /// # Errors
+    /// [`ApiError::Config`] when the touch could not be persisted (the
+    /// returned credential is still valid for this authentication).
+    pub async fn find_and_touch(
+        &self,
+        credential_id: &str,
+    ) -> Result<Option<WebauthnCredential>, ApiError> {
         let mut creds = self.creds.lock().await;
         let mut found = None;
         for user_creds in creds.values_mut() {
@@ -182,13 +198,20 @@ impl PasskeyStore {
             }
         }
         if found.is_some() {
-            self.persist(&creds);
+            self.persist(&creds)?;
         }
-        found
+        Ok(found)
     }
 
     /// Update the sign count after a verified authentication.
-    pub async fn update_sign_count(&self, credential_id: &str, sign_count: u32) {
+    ///
+    /// # Errors
+    /// [`ApiError::Config`] when the sign-count update cannot be persisted.
+    pub async fn update_sign_count(
+        &self,
+        credential_id: &str,
+        sign_count: u32,
+    ) -> Result<(), ApiError> {
         let mut creds = self.creds.lock().await;
         let mut touched = false;
         for user_creds in creds.values_mut() {
@@ -202,8 +225,9 @@ impl PasskeyStore {
             }
         }
         if touched {
-            self.persist(&creds);
+            self.persist(&creds)?;
         }
+        Ok(())
     }
 }
 
@@ -275,7 +299,7 @@ pub async fn register_finish(
         backup_eligible: result.backup_eligible,
         backup_state: result.backup_state,
     };
-    state.store.add(username, cred.clone()).await;
+    state.store.add(username, cred.clone()).await?;
     Ok(serde_json::json!({
         "credential_id": cred.credential_id,
         "attestation_trust": format!("{:?}", result.attestation.trust_level),
@@ -319,7 +343,7 @@ pub async fn login_finish(
     let stored = state
         .store
         .find_and_touch(&response.id)
-        .await
+        .await?
         .ok_or_else(|| ApiError::TenantNotFound(format!("credential {}", &response.id[..8])))?;
 
     let params = AuthenticationParams {
@@ -339,11 +363,12 @@ pub async fn login_finish(
         .map_err(|e| ApiError::Config(format!("authentication rejected: {e}")))?;
 
     // AuthenticationResult::new_sign_count is u32 (kit computes it from
-    // the deferred-update policy); persist unconditionally.
+    // the deferred-update policy); persist unconditionally. A persist
+    // failure is a 500 (Config), not a silent loss of the sign count.
     state
         .store
         .update_sign_count(&response.id, result.new_sign_count)
-        .await;
+        .await?;
 
     let token = state.issue_session(username).await;
     Ok(serde_json::json!({ "session": token, "username": username }))
@@ -356,9 +381,14 @@ mod tests {
 
     use super::*;
 
-    fn store() -> PasskeyStore {
+    fn store() -> (PasskeyStore, tempfile::TempDir) {
+        // The TempDir must outlive the store: persist errors now
+        // propagate, so a dropped dir would turn every write into a
+        // loud failure (the old swallowed-error code let these tests
+        // "pass" while persisting nothing).
         let dir = tempfile::tempdir().expect("tmp");
-        PasskeyStore::open(dir.path().join("p.json")).expect("open")
+        let s = PasskeyStore::open(dir.path().join("p.json")).expect("open");
+        (s, dir)
     }
 
     fn cred(id: &str) -> WebauthnCredential {
@@ -378,30 +408,42 @@ mod tests {
 
     #[tokio::test]
     async fn bootstrap_empty_then_enrolled() {
-        let s = store();
+        let (s, _dir) = store();
         assert!(s.is_empty().await, "fresh store bootstraps");
-        s.add("wyatt", cred("abc123")).await;
+        s.add("wyatt", cred("abc123")).await.expect("add persists");
         assert!(!s.is_empty().await, "enrolled store no longer bootstraps");
     }
 
     #[tokio::test]
     async fn find_and_touch_updates_last_used() {
-        let s = store();
-        s.add("wyatt", cred("abc123")).await;
-        let found = s.find_and_touch("abc123").await.expect("found");
+        let (s, _dir) = store();
+        s.add("wyatt", cred("abc123")).await.expect("add persists");
+        let found = s
+            .find_and_touch("abc123")
+            .await
+            .expect("touch persists")
+            .expect("found");
         assert!(found.last_used_at >= found.registered_at);
-        assert!(s.find_and_touch("nope").await.is_none());
+        assert!(s
+            .find_and_touch("nope")
+            .await
+            .expect("touch persists")
+            .is_none());
     }
 
     #[tokio::test]
     async fn sign_count_updates_persist() {
         let dir = tempfile::tempdir().expect("tmp");
         let s = PasskeyStore::open(dir.path().join("p.json")).expect("open");
-        s.add("wyatt", cred("abc123")).await;
-        s.update_sign_count("abc123", 42).await;
+        s.add("wyatt", cred("abc123")).await.expect("add persists");
+        s.update_sign_count("abc123", 42).await.expect("touch");
         drop(s);
         let reopened = PasskeyStore::open(dir.path().join("p.json")).expect("reopen");
-        let c = reopened.find_and_touch("abc123").await.expect("found");
+        let c = reopened
+            .find_and_touch("abc123")
+            .await
+            .expect("touch persists")
+            .expect("found");
         assert_eq!(c.sign_count, 42);
     }
 

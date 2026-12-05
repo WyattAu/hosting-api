@@ -1035,7 +1035,10 @@ async fn passkey_register_begin_mints_a_single_use_challenge() {
 async fn passkey_second_registration_requires_authority() {
     let state = passkey_app();
     if let Some(pk) = state.passkeys.as_ref() {
-        pk.store.add("admin", seeded_credential()).await;
+        pk.store
+            .add("admin", seeded_credential())
+            .await
+            .expect("seed credential persists");
     }
     let base = TestServer::new(Arc::new(state).router()).await.base_url();
 

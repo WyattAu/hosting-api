@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 telemetry-init.workspace = true
+atomic-write-kit.workspace = true
 metrics-kit.workspace = true
 worker-kit.workspace = true
 shutdown-kit.workspace = true
