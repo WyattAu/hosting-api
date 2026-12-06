@@ -1,8 +1,5 @@
-
 # cargo-vet audits file
 
-[audits]
-
 [[audits.atomic-write-kit]]
-version = "0.1.0"
 criteria = "safe-to-deploy"
+version = "0.1.0"
