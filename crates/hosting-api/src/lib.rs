@@ -100,7 +100,6 @@ impl AppState {
     /// Propagates [`tenants::TenantRoot`] validation and metric
     /// registration errors.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         tenant_root: PathBuf,
         backup_script: PathBuf,
