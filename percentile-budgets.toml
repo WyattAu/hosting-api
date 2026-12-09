@@ -1,0 +1,37 @@
+# Committed percentile budgets — estate standard §5 (P50/P99 within SLA).
+#
+# Kestrel's pattern: a criterion bench job parses its own output with a
+# budget-check wrapper (percentile-kit report feature) and fails CI on a
+# breach. hosting-api has no criterion benches yet, so today these
+# budgets gate the RUNTIME tracker instead: the router middleware records
+# per-request latency (ms) into percentile-kit's PercentileTracker and
+# /metrics exports hosting_request_latency_p{50,99,999}_ms at scrape
+# time. Once criterion benches exist, the same file feeds a
+# hosting-budget-check CI step unchanged — this is percentile-kit's
+# `deny_unknown_fields` Budget schema, so a typo fails the gate loudly.
+#
+# Metric names name the runtime tracker series (future bench ids will
+# shadow them; the tracker covers the whole request path, loopback edge
+# proxy included). Units: milliseconds. Initial budgets are deliberately
+# conservative — a control-plane API on loopback that must never
+# approach them; tighten after a week of /metrics history. p99.99 is
+# read-side pending: percentile-kit 0.1 exposes p50/p99/p999/max (the
+# schema already accepts a `p9999` key for when the read lands).
+
+[[budget]]
+# Read-side control plane: tenant list/get, job history.
+metric = "hosting_request_latency_p50_ms"
+p50 = 250.0
+max_regression_pct = 10.0
+
+[[budget]]
+metric = "hosting_request_latency_p99_ms"
+p99 = 1000.0
+max_regression_pct = 10.0
+
+# Backup-trigger POSTs return immediately (jobs.rs spawn_backup_job) —
+# the job itself runs detached, so even the tail budget is sub-5s.
+[[budget]]
+metric = "hosting_request_latency_p999_ms"
+p99 = 5000.0
+max_regression_pct = 10.0

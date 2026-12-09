@@ -96,6 +96,19 @@ impl PasskeyState {
         sessions.get(token).map(|(u, _)| u.clone())
     }
 
+    /// Drop expired sessions regardless of lookup traffic (audit
+    /// 2026-12-09: the map previously only evicted on access, so
+    /// issued-but-never-revisited tokens accumulated for the process
+    /// lifetime). Called periodically by main's idle-sweep task.
+    /// Returns how many sessions were removed.
+    pub async fn sweep_idle_sessions(&self) -> usize {
+        let mut sessions = self.sessions.lock().await;
+        let now = Instant::now();
+        let before = sessions.len();
+        sessions.retain(|_, (_, exp)| *exp > now);
+        before - sessions.len()
+    }
+
     /// Resolve an identity from a passkey session header. Returns None
     /// unless the token maps to a live session.
     pub async fn identity_from_header(&self, headers: &axum::http::HeaderMap) -> Option<String> {
@@ -473,5 +486,49 @@ mod tests {
         let token = state.issue_session("wyatt").await;
         assert_eq!(state.session_user(&token).await.as_deref(), Some("wyatt"));
         assert_eq!(state.session_user("bogus").await, None);
+    }
+
+    /// The idle sweep drops expired sessions without any lookup traffic
+    /// and leaves live ones alone.
+    #[tokio::test]
+    async fn idle_sweep_drops_expired_without_lookup() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let state = PasskeyState {
+            config: WebauthnConfig {
+                rp_id: "localhost".to_string(),
+                rp_name: "t".to_string(),
+                rp_origins: vec!["http://localhost:8484".to_string()],
+                allowed_algorithms: vec![-7],
+                challenge_timeout_secs: 300,
+                attestation: webauthn_kit::AttestationPolicy::default(),
+                credential_policy: CredentialPolicy {
+                    user_verification: UserVerificationPolicy::Required,
+                    ..CredentialPolicy::default()
+                },
+                resident_key: webauthn_kit::ResidentKeyPolicy::default(),
+                attestation_conveyance: webauthn_kit::AttestationConveyance::default(),
+            },
+            challenges: Mutex::new(ChallengeStore::new()),
+            store: PasskeyStore::open(dir.path().join("p.json")).expect("open"),
+            sessions: Mutex::new(HashMap::new()),
+        };
+        let live = state.issue_session("wyatt").await;
+        // One already-expired session, inserted by hand.
+        {
+            let mut sessions = state.sessions.lock().await;
+            sessions.insert(
+                "stale".to_string(),
+                (
+                    "ghost".to_string(),
+                    Instant::now()
+                        .checked_sub(std::time::Duration::from_secs(1))
+                        .expect("1s back from now is a valid instant"),
+                ),
+            );
+        }
+        assert_eq!(state.sweep_idle_sessions().await, 1);
+        let sessions = state.sessions.lock().await;
+        assert!(!sessions.contains_key("stale"), "expired session swept");
+        assert!(sessions.contains_key(&live), "live session kept");
     }
 }

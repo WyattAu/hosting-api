@@ -1116,6 +1116,7 @@ dependencies = [
  "oauth-toolkit",
  "outbox-kit",
  "p256",
+ "percentile-kit",
  "rand_core 0.6.4",
  "reqwest",
  "rust_decimal",
@@ -1962,6 +1963,12 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "percentile-kit"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9590f40b4da883fd7b0717a5191ac31be50eaf506f01b3eab87b6b6a6f2bbb68"
 
 [[package]]
 name = "petgraph"

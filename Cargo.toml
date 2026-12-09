@@ -31,6 +31,9 @@ multiple_crate_versions = "allow"
 atomic-write-kit = "0.1"  # crash-safe file persistence (lib target atomic_write)
 telemetry-init = "0.1"
 metrics-kit = "0.2"  # telemetry-init 0.1.2 (republish wave) aligns on 0.2
+# Dogfood: runtime p50/p99/p99.9 request-latency tracking (estate
+# standard §5), same crates.io source as kestrel's integration.
+percentile-kit = { version = "0.1", default-features = false, features = ["tracker"] }
 worker-kit = { version = "0.3", features = ["cron"] }
 shutdown-kit = "0.3"
 webauthn-kit = { version = "0.4", features = ["serde"] }

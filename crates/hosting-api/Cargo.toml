@@ -12,6 +12,7 @@ repository.workspace = true
 telemetry-init.workspace = true
 atomic-write-kit.workspace = true
 metrics-kit.workspace = true
+percentile-kit.workspace = true
 worker-kit.workspace = true
 shutdown-kit.workspace = true
 webauthn-kit.workspace = true

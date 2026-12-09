@@ -120,6 +120,25 @@ async fn main() {
         std::process::exit(1);
     }
 
+    // Recurring sweeps (audit 2026-12-09): finished-job TTL + hard cap
+    // on the job store, and idle-session eviction for passkeys (which
+    // otherwise only prune when a session is looked up). Both are plain
+    // detached tasks like the JWKS warm-up / ledger replay below.
+    state.jobs.spawn_sweeper();
+    if let Some(passkeys) = state.passkeys.as_ref() {
+        let passkeys = std::sync::Arc::clone(passkeys);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(15 * 60));
+            loop {
+                tick.tick().await;
+                let expired = passkeys.sweep_idle_sessions().await;
+                if expired > 0 {
+                    tracing::info!(expired, "passkey session idle sweep");
+                }
+            }
+        });
+    }
+
     // Recurring work on the estate's worker-kit (cron sweep, breaker,
     // graceful drain). The supervisor parks until the shutdown guard is
     // triggered; run it alongside the HTTP server.

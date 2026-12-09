@@ -114,6 +114,38 @@ pub struct JobStore {
     dir: PathBuf,
 }
 
+/// Finished-job retention: records past this age are dropped by the
+/// sweep (audit 2026-12-09 — the map never pruned finished jobs).
+const FINISHED_TTL_DAYS: i64 = 7;
+
+/// Hard cap on retained finished records (audit 2026-12-09). When the
+/// cap is exceeded, the oldest finished jobs are evicted first — the
+/// list endpoint already shows newest-first, so history quality degrades
+/// gracefully from the old end.
+const MAX_FINISHED: usize = 1000;
+
+/// How often the sweeper runs; cheap (one pass over the map).
+const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Sort key for finished-record age: `finished_at`, falling back to
+/// `submitted_at`. RFC 3339 fixed-width UTC stamps sort
+/// lexicographically = chronologically.
+fn finished_sort_key(r: &JobRecord) -> &str {
+    r.finished_at.as_deref().unwrap_or(r.submitted_at.as_str())
+}
+
+/// Age in seconds of a finished job at `finished_at`/`submitted_at`,
+/// or `None` when neither timestamp parses (never swept — conservative).
+fn finished_age_secs(record: &JobRecord, now: chrono::DateTime<chrono::Utc>) -> Option<i64> {
+    let stamp = record
+        .finished_at
+        .as_deref()
+        .or(Some(record.submitted_at.as_str()))
+        .filter(|s| !s.is_empty())?;
+    let then = chrono::DateTime::parse_from_rfc3339(stamp).ok()?;
+    Some((now - then.with_timezone(&chrono::Utc)).num_seconds())
+}
+
 impl JobStore {
     /// Open (and create) the persistence directory, loading any existing
     /// job records.
@@ -189,6 +221,9 @@ impl JobStore {
         {
             let mut jobs = self.jobs.lock().await;
             jobs.insert(id.clone(), record.clone());
+            // Hard cap between sweeps: a submit burst must not push the
+            // retained finished set past MAX_FINISHED (audit 2026-12-09).
+            Self::evict_oldest_finished(&mut jobs);
         }
         self.persist(&record)?;
         Ok(id)
@@ -253,6 +288,84 @@ impl JobStore {
             }
         }
         Ok(())
+    }
+
+    /// Drop finished jobs older than [`FINISHED_TTL_DAYS`], then enforce
+    /// the [`MAX_FINISHED`] cap by evicting the oldest finished records.
+    /// The persistence file is removed too — otherwise the next boot's
+    /// `open` would reload everything the sweep just dropped.
+    ///
+    /// Returns `(ttl_evicted, cap_evicted)`.
+    pub async fn sweep_finished(&self) -> (usize, usize) {
+        let now = chrono::Utc::now();
+        let mut jobs = self.jobs.lock().await;
+        let mut ttl_evicted = 0usize;
+        let expired: Vec<String> = jobs
+            .iter()
+            .filter(|(_, r)| {
+                r.is_terminal()
+                    && finished_age_secs(r, now)
+                        .is_some_and(|age| age > 60 * 60 * 24 * FINISHED_TTL_DAYS)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expired {
+            jobs.remove(&id);
+            ttl_evicted += 1;
+            self.remove_persisted(&id);
+        }
+        let cap_evicted = Self::evict_oldest_finished(&mut jobs);
+        if ttl_evicted + cap_evicted > 0 {
+            tracing::info!(ttl_evicted, cap_evicted, "finished-job sweep");
+        }
+        (ttl_evicted, cap_evicted)
+    }
+
+    /// Spawn the periodic finished-job sweeper (audit 2026-12-09).
+    /// Detached task on the ambient tokio runtime, matching the
+    /// service's other `tokio::spawn` use sites; the first tick fires
+    /// immediately, so stale finished records from disk are pruned at
+    /// boot without a separate startup pass.
+    #[must_use]
+    pub fn spawn_sweeper(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let store = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(SWEEP_INTERVAL);
+            loop {
+                tick.tick().await;
+                store.sweep_finished().await;
+            }
+        })
+    }
+
+    /// Best-effort removal of a job's persistence file.
+    fn remove_persisted(&self, id: &str) {
+        if let Err(e) = std::fs::remove_file(self.path_for(id)) {
+            tracing::warn!(job = %id, error = %e, "job record file removal failed");
+        }
+    }
+
+    /// Evict oldest finished records until at most [`MAX_FINISHED`]
+    /// remain. Returns how many were evicted. RFC 3339 timestamps from
+    /// [`now_rfc3339`] are fixed-width UTC, so lexicographic order is
+    /// chronological order (same property the list endpoint sorts on).
+    fn evict_oldest_finished(jobs: &mut HashMap<String, JobRecord>) -> usize {
+        let mut finished: Vec<(&String, &JobRecord)> =
+            jobs.iter().filter(|(_, r)| r.is_terminal()).collect();
+        if finished.len() <= MAX_FINISHED {
+            return 0;
+        }
+        finished.sort_by(|a, b| finished_sort_key(a.1).cmp(finished_sort_key(b.1)));
+        let excess = finished.len() - MAX_FINISHED;
+        let evict: Vec<String> = finished
+            .into_iter()
+            .take(excess)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &evict {
+            jobs.remove(id);
+        }
+        excess
     }
 }
 
@@ -438,5 +551,106 @@ mod tests {
         assert_eq!(acme.len(), 2);
         let capped = store.list(None, 2).await;
         assert_eq!(capped.len(), 2);
+    }
+
+    /// Build one fresh record and force it to a terminal state at the
+    /// given RFC 3339 timestamp, for cap/TTL tests.
+    fn finished_record(id: &str, finished_at: &str) -> JobRecord {
+        let mut record = JobRecord::new("acme", false, id.to_string());
+        record.state = "succeeded".to_string();
+        record.finished_at = Some(finished_at.to_string());
+        record
+    }
+
+    /// Over [`MAX_FINISHED`], the oldest finished records are evicted and
+    /// running records are never touched.
+    #[tokio::test]
+    async fn cap_evicts_oldest_finished_only() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let store = JobStore::open(dir.path()).expect("open");
+        {
+            let mut jobs = store.jobs.lock().await;
+            // One live job must survive any eviction.
+            jobs.insert(
+                "live".to_string(),
+                JobRecord::new("acme", false, "live".to_string()),
+            );
+            // Stamps relative to now: minute i ago, so all are inside
+            // the TTL window and only the cap logic acts on them. One
+            // record MORE than the cap: exactly one must be evicted.
+            let now = chrono::Utc::now();
+            for i in 0..=MAX_FINISHED {
+                let stamp = (now - chrono::Duration::minutes(i64::try_from(i).unwrap_or(1).max(1)))
+                    .to_rfc3339();
+                jobs.insert(
+                    format!("job{i:04}"),
+                    finished_record(&format!("job{i:04}"), &stamp),
+                );
+            }
+        }
+        let (ttl, cap) = store.sweep_finished().await;
+        assert_eq!(ttl, 0, "nothing old enough for the TTL sweep");
+        assert_eq!(cap, 1, "exactly one record over the cap");
+        let record = store.get("live").await.expect("live job survives");
+        assert_eq!(record.state, "pending");
+        // job1000 has the oldest stamp (1000 minutes ago).
+        let oldest = store.get("job1000").await;
+        assert!(oldest.is_none(), "oldest finished record evicted");
+        let newest = store
+            .get("job0000")
+            .await
+            .expect("newest finished record retained");
+        assert!(newest.is_terminal());
+    }
+
+    /// Finished records past [`FINISHED_TTL_DAYS`] are swept (and their
+    /// persistence files removed), recent ones stay.
+    #[tokio::test]
+    async fn ttl_sweep_drops_expired_finished() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let store = JobStore::open(dir.path()).expect("open");
+        {
+            let mut jobs = store.jobs.lock().await;
+            let old = finished_record("oldjob", "2026-01-01T00:00:00Z");
+            jobs.insert("oldjob".to_string(), old);
+            let fresh = finished_record("freshjob", &now_rfc3339());
+            jobs.insert("freshjob".to_string(), fresh);
+            jobs.insert(
+                "oldrunning".to_string(),
+                JobRecord::new("acme", false, "oldrunning".to_string()),
+            );
+        }
+        // The old record persists to disk; a sweep must remove it there.
+        let record = store.get("oldjob").await.expect("record");
+        store.persist(&record).expect("persist for removal check");
+        let path = dir.path().join("oldjob.json");
+        assert!(path.exists());
+
+        let (ttl, cap) = store.sweep_finished().await;
+        assert_eq!(ttl, 1, "expired finished record swept");
+        assert_eq!(cap, 0);
+        assert!(store.get("oldjob").await.is_none());
+        assert!(store.get("freshjob").await.is_some(), "recent record kept");
+        assert!(
+            store.get("oldrunning").await.is_some(),
+            "running record never TTL-swept"
+        );
+        assert!(!path.exists(), "persistence file removed with the record");
+    }
+
+    /// Unparseable timestamps are never swept (conservative) and never
+    /// panic the sweep.
+    #[tokio::test]
+    async fn ttl_sweep_skips_unparseable_timestamps() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let store = JobStore::open(dir.path()).expect("open");
+        {
+            let mut jobs = store.jobs.lock().await;
+            let bad = finished_record("badstamp", "not-a-timestamp");
+            jobs.insert("badstamp".to_string(), bad);
+        }
+        let (ttl, cap) = store.sweep_finished().await;
+        assert_eq!((ttl, cap), (0, 0));
+        assert!(store.get("badstamp").await.is_some());
     }
 }

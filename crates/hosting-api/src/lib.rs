@@ -91,6 +91,16 @@ pub struct AppState {
     /// Backup wall-clock durations (seconds) — feeds the SLA story in the
     /// service catalogue ("backup window" promise to customers).
     metric_backup_duration: metrics_kit::Histogram,
+    /// Request-latency percentiles (ms), recorded by the router
+    /// middleware and read at scrape time (dogfood: `percentile-kit`,
+    /// the same tracker kestrel's budget gate is built on).
+    request_latency: percentile_kit::PercentileTracker,
+    /// Scrape-time exports of [`Self::request_latency`] percentiles.
+    metric_latency_p50_ms: Gauge,
+    metric_latency_p99_ms: Gauge,
+    /// The p99.9 export ("nines" — p99 vs p999 tripped clippy's
+    /// `similar_names`).
+    metric_latency_nines_ms: Gauge,
 }
 
 impl AppState {
@@ -137,6 +147,8 @@ impl AppState {
                 &[],
             )
             .map_err(|e| error::ApiError::Config(e.to_string()))?;
+        let (metric_latency_p50_ms, metric_latency_p99_ms, metric_latency_nines_ms) =
+            register_latency_gauges(&registry)?;
         let health = std::sync::Arc::new(health_registry(&backup_script, &jobs_dir));
         let jobs = Arc::new(JobStore::open(jobs_dir)?);
         let passkeys = passkeys::PasskeyState::from_env()?;
@@ -211,6 +223,10 @@ impl AppState {
             metric_backup_failures,
             metric_tenants_up,
             metric_backup_duration,
+            request_latency: percentile_kit::PercentileTracker::new(),
+            metric_latency_p50_ms,
+            metric_latency_p99_ms,
+            metric_latency_nines_ms,
         })
     }
 
@@ -281,6 +297,13 @@ impl AppState {
             .merge(open)
             .nest("/api/auth/passkey", passkey_routes)
             .nest("/api", api)
+            // Every served route lands in the percentile tracker
+            // (estate standard §5: p50/p99 visibility; see
+            // percentile-budgets.toml for the committed budgets).
+            .layer(axum::middleware::from_fn_with_state(
+                std::sync::Arc::clone(&self),
+                record_latency,
+            ))
             .with_state(self)
     }
 }
@@ -397,6 +420,47 @@ fn forwarded_user(headers: &HeaderMap) -> Option<&str> {
         })
 }
 
+/// Register the scrape-time exports for the request-latency tracker.
+/// Returns the p50/p99/p99.9 gauges in that order.
+fn register_latency_gauges(registry: &Registry) -> Result<(Gauge, Gauge, Gauge), error::ApiError> {
+    let reg = |name: &str, help: &str| {
+        registry
+            .gauge(name, help, &[])
+            .map_err(|e| error::ApiError::Config(e.to_string()))
+    };
+    Ok((
+        reg(
+            "hosting_request_latency_p50_ms",
+            "Median HTTP request latency over the tracker's sliding window (percentile-kit).",
+        )?,
+        reg(
+            "hosting_request_latency_p99_ms",
+            "99th-percentile HTTP request latency (percentile-kit).",
+        )?,
+        reg(
+            "hosting_request_latency_p999_ms",
+            "99.9th-percentile HTTP request latency (percentile-kit).",
+        )?,
+    ))
+}
+
+/// Records one request's wall-clock latency (ms) into the
+/// [`percentile_kit::PercentileTracker`] on shared state. `record` is
+/// wait-free, so the hot path pays one atomic add + one store.
+async fn record_latency(
+    State(state): State<Arc<AppState>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let start = std::time::Instant::now();
+    let response = next.run(req).await;
+    #[allow(clippy::cast_precision_loss)] // ms floats are the tracker's unit
+    state.request_latency.record(f64::from(
+        u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX),
+    ));
+    response
+}
+
 async fn metrics(State(state): State<Arc<AppState>>) -> Response {
     // Refresh the tenants-up gauge opportunistically; scrape-time cost is
     // one directory scan, acceptable at pilot scale.
@@ -414,6 +478,18 @@ async fn metrics(State(state): State<Arc<AppState>>) -> Response {
     state
         .metric_tenants_up
         .set(f64::from(u32::try_from(up).unwrap_or(u32::MAX)));
+    // Export the percentile-kit percentiles (p50/p99/p99.9; p99.99 joins
+    // when percentile-kit grows a p9999 read). Empty tracker → gauges
+    // hold their previous value (0 before first traffic).
+    if let Some(p) = state.request_latency.p50() {
+        state.metric_latency_p50_ms.set(p);
+    }
+    if let Some(p) = state.request_latency.p99() {
+        state.metric_latency_p99_ms.set(p);
+    }
+    if let Some(p) = state.request_latency.p999() {
+        state.metric_latency_nines_ms.set(p);
+    }
     (
         StatusCode::OK,
         [(
