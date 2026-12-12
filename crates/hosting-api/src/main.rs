@@ -124,7 +124,7 @@ async fn main() {
     // on the job store, and idle-session eviction for passkeys (which
     // otherwise only prune when a session is looked up). Both are plain
     // detached tasks like the JWKS warm-up / ledger replay below.
-    state.jobs.spawn_sweeper();
+    let _sweeper = state.jobs.spawn_sweeper();
     if let Some(passkeys) = state.passkeys.as_ref() {
         let passkeys = std::sync::Arc::clone(passkeys);
         tokio::spawn(async move {
