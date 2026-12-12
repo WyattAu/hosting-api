@@ -12,6 +12,10 @@ criteria = "safe-to-deploy"
 version = "1.1.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.alloc-kit]]
+version = "0.1.0"
+criteria = "safe-to-run"
+
 [[exemptions.android_system_properties]]
 version = "0.1.6"
 criteria = "safe-to-deploy"
@@ -758,6 +762,10 @@ criteria = "safe-to-run"
 
 [[exemptions.percent-encoding]]
 version = "2.3.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.percentile-kit]]
+version = "0.1.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.petgraph]]
