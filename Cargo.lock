@@ -25,6 +25,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-kit"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3030b90103dc8fab0873a521e55cda5edfd2a6b570b5e2deae846f0abc1cf0a9"
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1103,6 +1109,7 @@ name = "hosting-api"
 version = "0.6.0"
 dependencies = [
  "accessctl",
+ "alloc-kit",
  "atomic-write-kit",
  "axum",
  "base64 0.22.1",
@@ -1129,6 +1136,7 @@ dependencies = [
  "thiserror",
  "throttle-kit",
  "tokio",
+ "tower",
  "tracing",
  "url",
  "webauthn-kit",

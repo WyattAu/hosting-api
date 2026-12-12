@@ -1,0 +1,4 @@
+# alloc budget: `name max_allocs=<n> max_live_bytes=<n>` per line
+# measured-first: committed at the measured value (a ceiling, not a
+# generous round-up). One GET /healthz through the production router.
+hosting-api-healthz-request max_allocs=23 max_live_bytes=842

@@ -36,7 +36,9 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+alloc-kit = "=0.1.0"  # MS-4 alloc budgets (tests/alloc_budget.rs)
 tempfile = "3"
+tower = { version = "0.5", features = ["util"] }  # ServiceExt::oneshot for the router probe
 base64.workspace = true
 jsonwebtoken.workspace = true
 p256.workspace = true
