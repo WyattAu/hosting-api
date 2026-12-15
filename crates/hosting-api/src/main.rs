@@ -125,6 +125,10 @@ async fn main() {
     // otherwise only prune when a session is looked up). Both are plain
     // detached tasks like the JWKS warm-up / ledger replay below.
     let _sweeper = state.jobs.spawn_sweeper();
+    // Runtime-plane gauges on /metrics (rt-kit): RSS/PSS/USS, page
+    // faults, PSI, cgroup throttling. The first pass runs synchronously
+    // so the series exist at boot; the task then refreshes every 15s.
+    let _runtime_sampler = state.spawn_runtime_sampler();
     if let Some(passkeys) = state.passkeys.as_ref() {
         let passkeys = std::sync::Arc::clone(passkeys);
         tokio::spawn(async move {

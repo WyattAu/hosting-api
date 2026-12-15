@@ -36,6 +36,8 @@ metrics-kit = "0.2"  # telemetry-init 0.1.2 (republish wave) aligns on 0.2
 percentile-kit = { version = "0.1", default-features = false, features = ["tracker"] }
 worker-kit = { version = "0.3", features = ["cron"] }
 shutdown-kit = "0.3"
+rt-proc = "=0.1.0"    # estate rt-kit: typed procfs readers (RSS/PSS, faults)
+rt-perf = "=0.1.0"    # estate rt-kit: pressure (PSI) and cgroup throttling readers
 webauthn-kit = { version = "0.4", features = ["serde"] }
 billing-kit = "0.2"  # metering money math (CurrencyAmount/Price)
 ledger-kit = "0.1"   # double-entry journal for closed metering windows

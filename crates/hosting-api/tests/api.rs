@@ -157,6 +157,10 @@ async fn serve_with_ledger(
         )
         .expect("state from fixture"),
     );
+    // Mirror main's wiring: the runtime sampler's first pass is
+    // synchronous, so the rt-kit gauges exist before the first scrape.
+    // The periodic task is detached and dies with the test runtime.
+    let _runtime_sampler = state.spawn_runtime_sampler();
     let server = TestServer::new(state.router()).await;
     server.base_url()
 }
@@ -252,6 +256,18 @@ async fn metrics_endpoint_exposes_series() {
     let body = reqwest_get(&format!("{url}/metrics")).await;
     assert!(body.contains("hosting_backups_total"), "metrics: {body}");
     assert!(body.contains("hosting_tenants_up"), "metrics: {body}");
+    // rt-kit runtime gauges. /proc/self/{status,stat} always exist on
+    // Linux; PSI and cgroupfs may be absent in a container, so only the
+    // always-readable sources are asserted. On non-Linux hosts every
+    // source is absent and the gauges are omitted by design (L-1).
+    #[cfg(target_os = "linux")]
+    {
+        assert!(body.contains("hosting_process_rss_kb"), "metrics: {body}");
+        assert!(
+            body.contains("hosting_process_page_faults_minor"),
+            "metrics: {body}"
+        );
+    }
 }
 
 // --- thin HTTP helpers (reqwest is testkit's dev-only dep; keep our own

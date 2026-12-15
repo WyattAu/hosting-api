@@ -29,6 +29,7 @@ pub mod jobs;
 pub mod ledger;
 pub mod nightly;
 pub mod passkeys;
+mod runtime_metrics;
 pub mod tenants;
 pub mod usage;
 
@@ -101,6 +102,8 @@ pub struct AppState {
     /// The p99.9 export ("nines" — p99 vs p999 tripped clippy's
     /// `similar_names`).
     metric_latency_nines_ms: Gauge,
+    /// Runtime-plane gauges (estate `rt-kit`) exported on `/metrics`.
+    runtime_metrics: Arc<runtime_metrics::RuntimeMetrics>,
 }
 
 impl AppState {
@@ -149,6 +152,7 @@ impl AppState {
             .map_err(|e| error::ApiError::Config(e.to_string()))?;
         let (metric_latency_p50_ms, metric_latency_p99_ms, metric_latency_nines_ms) =
             register_latency_gauges(&registry)?;
+        let runtime_metrics = Arc::new(runtime_metrics::RuntimeMetrics::new(Arc::clone(&registry)));
         let health = std::sync::Arc::new(health_registry(&backup_script, &jobs_dir));
         let jobs = Arc::new(JobStore::open(jobs_dir)?);
         let passkeys = passkeys::PasskeyState::from_env()?;
@@ -227,6 +231,7 @@ impl AppState {
             metric_latency_p50_ms,
             metric_latency_p99_ms,
             metric_latency_nines_ms,
+            runtime_metrics,
         })
     }
 
@@ -240,6 +245,14 @@ impl AppState {
     #[must_use]
     pub fn backup_script_path(&self) -> PathBuf {
         self.backup_script.clone()
+    }
+
+    /// Spawn the periodic runtime-plane sampler behind the `rt-kit`
+    /// gauges on `/metrics` (detached task, the sweeper pattern). The
+    /// first sample runs synchronously, so the gauges exist from boot.
+    #[must_use]
+    pub fn spawn_runtime_sampler(&self) -> tokio::task::JoinHandle<()> {
+        self.runtime_metrics.spawn_sampler()
     }
 
     /// Build the application router. `/api/*` requires the bearer

@@ -1126,6 +1126,8 @@ dependencies = [
  "percentile-kit",
  "rand_core 0.6.4",
  "reqwest",
+ "rt-perf",
+ "rt-proc",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
@@ -2447,6 +2449,30 @@ checksum = "c51c9ae4df8a7fba42103df5c621fa3c37eccf3a3c650879e90fc48b11cc192c"
 dependencies = [
  "hashbrown 0.16.1",
  "thiserror",
+]
+
+[[package]]
+name = "rt-counters"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "957cfc28c416ec032775d022b1b7d2b47e97e4c3f2da5291df5fad4c8dd5d62f"
+
+[[package]]
+name = "rt-perf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83171527896b4cf5bfa68a7037362ce1349666e6566e698b1b3f628acd4a65bb"
+dependencies = [
+ "rt-counters",
+]
+
+[[package]]
+name = "rt-proc"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8835e3e24d8e496256547bd1a30c0f938d501d9be205eee9d3b7301e5f7ce5e4"
+dependencies = [
+ "rt-counters",
 ]
 
 [[package]]
