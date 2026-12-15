@@ -46,6 +46,8 @@ jsonwebtoken.workspace = true
 p256.workspace = true
 rand_core.workspace = true
 rust_decimal_macros = "1"
+sec-graph.workspace = true      # attack-surface report (examples/security_surface.rs)
+sec-inventory.workspace = true  # entry-point inventory + unauthenticated matrix
 
 [lints]
 workspace = true

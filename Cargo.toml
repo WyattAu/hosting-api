@@ -48,6 +48,10 @@ accessctl = "0.1"   # estate RBAC role vocabulary (Admin gate)
 url = "2"            # issuer URL validation
 throttle-kit = { version = "1.1", features = ["tower"] }  # estate GCRA (dir: ratelimit)    # GCRA edge protection (estate dogfood)
 envstack = "0.2"     # layered config (estate dogfood)
+# Dogfood: static security posture plane (sec-kit 0.1.0). dev/example only:
+# the attack-surface report generator and its drift gate, never the server.
+sec-graph = "=0.1.0"
+sec-inventory = "=0.1.0"
 jsonwebtoken = "9"   # dev: sign fixture tokens for the OIDC test
 p256 = { version = "0.13", features = ["pem", "ecdsa"] }  # dev: ES256 fixture key
 rand_core = { version = "0.6", features = ["getrandom"] }  # dev: fixture keygen
