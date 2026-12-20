@@ -709,6 +709,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ds-ring"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0106e13ce5e6a040e6aa39fe7a7f44a7073198b1f373a0cb499e3c9fefda71b"
+dependencies = [
+ "loom",
+]
+
+[[package]]
 name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1121,11 +1130,12 @@ dependencies = [
  "ledger-kit",
  "metrics-kit",
  "oauth-toolkit",
+ "obs-journey",
  "outbox-kit",
  "p256",
- "percentile-kit",
+ "percentile-kit 0.1.1",
  "rand_core 0.6.4",
- "reqwest",
+ "reqwest 0.13.5",
  "rt-perf",
  "rt-proc",
  "rust_decimal",
@@ -1870,7 +1880,7 @@ dependencies = [
  "jsonwebtoken",
  "parking_lot",
  "rand 0.9.5",
- "reqwest",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2",
@@ -1887,6 +1897,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "obs-journey"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ab8abe7a8dbbe0100b5c1ff1f2919aab5e8aff8fcefbcbb136bb93623f9cd3a"
+dependencies = [
+ "obs-sample",
+ "obs-window",
+]
+
+[[package]]
+name = "obs-sample"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d7103bb23ac23a4a9ff9887916db30137986c8f6345ddd3941e01da478f39dc"
+dependencies = [
+ "ds-ring",
+ "percentile-kit 1.2.0",
+]
+
+[[package]]
+name = "obs-window"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ce75f41f4c1a9af4f7633cfb0d1b1d517ff365da701a39c21bbb4ebcdabbdae"
+dependencies = [
+ "obs-sample",
 ]
 
 [[package]]
@@ -1987,6 +2026,12 @@ name = "percentile-kit"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9590f40b4da883fd7b0717a5191ac31be50eaf506f01b3eab87b6b6a6f2bbb68"
+
+[[package]]
+name = "percentile-kit"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e7282305bdca90ee9fbd006c2c9feaba674937f8ed6700e8ccb8bb20c8ad53f"
 
 [[package]]
 name = "petgraph"
@@ -2423,6 +2468,37 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "webpki-roots",
+]
+
+[[package]]
+name = "reqwest"
+version = "0.13.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "js-sys",
+ "log",
+ "percent-encoding",
+ "pin-project-lite",
+ "serde",
+ "serde_json",
+ "sync_wrapper",
+ "tokio",
+ "tower",
+ "tower-http",
+ "tower-service",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
