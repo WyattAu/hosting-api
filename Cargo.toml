@@ -33,7 +33,8 @@ telemetry-init = "0.1"
 metrics-kit = "0.2"  # telemetry-init 0.1.2 (republish wave) aligns on 0.2
 # Dogfood: runtime p50/p99/p99.9 request-latency tracking (estate
 # standard §5), same crates.io source as kestrel's integration.
-percentile-kit = { version = "0.1", default-features = false, features = ["tracker"] }
+obs-journey = "=0.1.0"    # journey spans (enqueue/service/done); root entry for the member dep from 85d94c4
+percentile-kit = { version = "=1.2.0", default-features = false, features = ["tracker"] }
 worker-kit = { version = "0.3", features = ["cron"] }
 shutdown-kit = "0.3"
 rt-proc = "=0.1.0"    # estate rt-kit: typed procfs readers (RSS/PSS, faults)

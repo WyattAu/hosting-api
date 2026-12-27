@@ -828,3 +828,63 @@ async fn list_tenant_jobs(
     state.root.tenant_dir(&tenant)?;
     Ok(Json(state.jobs.list(Some(&tenant), 100).await))
 }
+
+#[cfg(test)]
+mod percentile_parity_tests {
+    //! Parity between the O(n) single-quantile read and the sorted
+    //! nearest-rank reference (percentile-kit 1.2 `select_rank`).
+    //!
+    //! The metrics read path (`p50`/`p99`/`p999`) goes through the kit's
+    //! `PercentileTracker::quantile`, which selects only the rank-th
+    //! sample from an unsorted scratch copy. These pins keep the scrape
+    //! gauges byte-identical to the previous sorted-snapshot reads.
+
+    use percentile_kit::{nearest_rank, PercentileTracker};
+
+    /// Fixed sample set (deterministic, mixed magnitudes, odd count so
+    /// ranks land on real samples).
+    fn fixed_samples() -> Vec<f64> {
+        (0..301u32)
+            .map(|i| match i % 3 {
+                0 => f64::from(i) * 0.5,
+                1 => f64::from(i) * 12.0,
+                _ => f64::from(i) * 900.0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn quantile_matches_sorted_nearest_rank_reference() {
+        let samples = fixed_samples();
+        let tracker = PercentileTracker::<512>::new();
+        for value in &samples {
+            tracker.record(*value);
+        }
+        let mut sorted = samples.clone();
+        sorted.sort_by(f64::total_cmp);
+        // The scrape path's conveniences and the generic read must all
+        // agree with nearest_rank at the committed budgets.
+        let reads = [
+            (0.5, tracker.p50()),
+            (0.99, tracker.p99()),
+            (0.999, tracker.p999()),
+            (0.5, tracker.quantile(0.5)),
+            (0.99, tracker.quantile(0.99)),
+            (0.999, tracker.quantile(0.999)),
+        ];
+        for (quantile, read) in reads {
+            assert_eq!(
+                read,
+                nearest_rank(&sorted, quantile),
+                "nearest-rank parity at q={quantile}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_tracker_reads_none_like_sorted_reference() {
+        let tracker = PercentileTracker::<512>::new();
+        assert_eq!(tracker.p50(), None);
+        assert_eq!(tracker.quantile(0.99), None);
+    }
+}
