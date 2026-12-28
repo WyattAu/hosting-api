@@ -1,0 +1,19 @@
+# hosting-api
+
+> <!-- gen-agents-md v1 managed: begin (regenerate with scripts/gen-agents-md.py) --> Generated 2026-12-09 from engineering-standards/estate.yml.
+
+- [AGENTS.md](AGENTS.md)
+- [REQUIREMENTS.md](REQUIREMENTS.md)
+- [auth.rs](crates/hosting-api/src/auth.rs)
+- [backup.rs](crates/hosting-api/src/backup.rs)
+- [jobs.rs](crates/hosting-api/src/jobs.rs)
+- [ledger.rs](crates/hosting-api/src/ledger.rs)
+- [lib.rs](crates/hosting-api/src/lib.rs)
+- [main.rs](crates/hosting-api/src/main.rs)
+- [nightly.rs](crates/hosting-api/src/nightly.rs)
+- [passkeys.rs](crates/hosting-api/src/passkeys.rs)
+- [runtime_metrics.rs](crates/hosting-api/src/runtime_metrics.rs)
+- [tenants.rs](crates/hosting-api/src/tenants.rs)
+- [usage.rs](crates/hosting-api/src/usage.rs)
+- [SECURITY-SURFACE.md](docs/SECURITY-SURFACE.md)
+- [percentile-budgets.toml](percentile-budgets.toml)
